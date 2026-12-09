@@ -63,7 +63,8 @@ enum OBJMaterialWriter {
         var output: [Substring] = []
         var insertedUseMaterial = false
         var sawUseMaterial = false
-        let lines = obj.split(separator: "\n", omittingEmptySubsequences: false)
+        // Swift treats "\r\n" as one Character, so split on any newline Character (LF, CRLF or CR).
+        let lines = obj.split(omittingEmptySubsequences: false, whereSeparator: { $0.isNewline })
         output.reserveCapacity(lines.count + 2)
 
         let mtllib = Substring("mtllib \(mtlFileName)")
