@@ -1,0 +1,153 @@
+# Builds IRL Export for physical iPhones (arm64) without code signing, packages an
+# unsigned IPA (Payload/IRLExport.app) and uploads it as a downloadable artifact.
+# Sideloadly signs the IPA with your free Apple ID when it installs it.
+#
+# Cost control:
+#   * One macOS job, 30-minute timeout, superseded runs are cancelled.
+#   * Documentation-only changes do not trigger a build.
+#   * Standard GitHub-hosted runners are free in public repositories. In private repositories
+#     the job draws from the free plan's included usage, and usage is blocked (not billed)
+#     when it runs out unless you add a payment method.
+
+name: Build iOS
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**/*.md"
+      - "Docs/**"
+  workflow_dispatch:
+
+concurrency:
+  group: build-ios-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build unsigned IPA
+    # macOS 26 (Apple silicon) image; its default Xcode ships the iOS 26 SDK,
+    # which builds apps that deploy back to iOS 18.0.
+    runs-on: macos-26
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          echo "iOS SDK: $(xcrun --sdk iphoneos --show-sdk-version)"
+          swift --version
+
+      - name: Build app for generic iOS device (unsigned)
+        run: |
+          set -o pipefail
+          mkdir -p build
+          xcodebuild \
+            -project IRLExport.xcodeproj \
+            -scheme IRLExport \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee build/xcodebuild-app.log
+
+      - name: Summarise compiler diagnostics
+        if: always()
+        run: |
+          if [ -f build/xcodebuild-app.log ]; then
+            ERRORS=$(grep -E ": error: |error: " build/xcodebuild-app.log | sort -u | head -150 || true)
+            WARNINGS=$(grep -E ": warning: " build/xcodebuild-app.log | sort -u | head -80 || true)
+            {
+              echo "## App build diagnostics"
+              echo "Errors: $(printf '%s' "$ERRORS" | grep -c . || true) · Warnings: $(printf '%s' "$WARNINGS" | grep -c . || true)"
+              echo '```'
+              printf '%s\n' "$ERRORS"
+              echo '```'
+              echo "<details><summary>Warnings</summary>"
+              echo ""
+              echo '```'
+              printf '%s\n' "$WARNINGS"
+              echo '```'
+              echo "</details>"
+            } >> "$GITHUB_STEP_SUMMARY"
+            if [ -n "$ERRORS" ]; then
+              echo "::group::Compiler errors"
+              printf '%s\n' "$ERRORS"
+              echo "::endgroup::"
+            fi
+          fi
+
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          APP="build/DerivedData/Build/Products/Release-iphoneos/IRLExport.app"
+          test -d "$APP" || { echo "::error::IRLExport.app was not produced"; exit 1; }
+          echo "Executable architecture:"
+          lipo -info "$APP/IRLExport"
+          plutil -p "$APP/Info.plist" | grep -E "CFBundleIdentifier|MinimumOSVersion|UIRequiredDeviceCapabilities|NSCameraUsageDescription" || true
+          rm -rf build/ipa
+          mkdir -p build/ipa/Payload
+          cp -R "$APP" build/ipa/Payload/
+          (cd build/ipa && zip -qry ../IRLExport-unsigned.ipa Payload)
+          echo "IPA contents:"
+          unzip -l build/IRLExport-unsigned.ipa | head -20
+          ls -lh build/IRLExport-unsigned.ipa
+          echo "IPA size: $(du -h build/IRLExport-unsigned.ipa | cut -f1)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: IRLExport-unsigned-ipa
+          path: build/IRLExport-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Run unit tests on iOS Simulator
+        run: |
+          set -o pipefail
+          SIM_ID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          found = [(runtime, d["udid"]) for runtime, items in devices.items() if ".iOS-" in runtime
+                   for d in items if d["name"].startswith("iPhone")]
+          found.sort()
+          print(found[-1][1] if found else "")
+          ')
+          if [ -z "$SIM_ID" ]; then echo "::error::No iPhone simulator available"; exit 1; fi
+          echo "Using simulator $SIM_ID"
+          xcodebuild \
+            -project IRLExport.xcodeproj \
+            -scheme IRLExport \
+            -destination "id=$SIM_ID" \
+            -derivedDataPath build/TestDerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            test 2>&1 | tee build/xcodebuild-tests.log
+
+      - name: Summarise test results
+        if: always()
+        run: |
+          if [ -f build/xcodebuild-tests.log ]; then
+            {
+              echo "## Unit tests (simulator)"
+              echo '```'
+              grep -E "Test Suite .* (passed|failed)|Executed [0-9]+ test|error: |\*\* TEST" build/xcodebuild-tests.log | tail -40 || true
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs
+          path: build/*.log
+          if-no-files-found: ignore
+          retention-days: 7
