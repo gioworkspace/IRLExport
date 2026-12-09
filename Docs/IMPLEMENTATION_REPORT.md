@@ -12,11 +12,11 @@ Date: 9 December 2026 · Version 1.0 (build 1)
 | Shared scheme | Checked | Well-formed XML; target IDs match the project |
 | Workflow YAML | Checked | Parses; embedded Python compiles; runner label and Xcode/SDK versions confirmed in `actions/runner-images` |
 | Design kit asset catalog | Checked by script | `IRLHardware.xcassets` copied unchanged from the kit; every image name used in code exists; exactly one `AppIcon` set in the target |
-| **Swift compilation** | **Not done** | No macOS/Xcode was available. The first GitHub Actions run is the real compile check. |
-| **Unit tests** | **Not run** | They run in the same workflow on an iOS Simulator. No results are claimed here. |
+| **Swift compilation** | **Passed in CI** | GitHub Actions run 48412269565 (9 Dec 2026), `macos-26-intel`, Xcode 26.6, iOS 26.5 SDK: `** BUILD SUCCEEDED **`, unsigned arm64 IPA produced. Fixes needed on the way: `import SwiftUI` beside RealityKit for `ObjectCaptureSession`; CI moved off the queued Apple-silicon runner. |
+| **Unit tests** | **Passed in CI** | Same run: 59 tests, 0 failures (`** TEST SUCCEEDED **`) via the test-only `IRLExportTests` scheme. The first test run caught a real bug (CRLF line endings in OBJ rewrite), now fixed. |
 | **On-device behaviour** | **Not tested** | Use `ACCEPTANCE_CHECKLIST.md` on the iPhone. |
 
-No compiler output, test result or device result in this repository was invented. If the first build fails, send the *App build diagnostics* block or the `build-logs` artifact back to the Claude thread.
+No compiler output, test result or device result in this repository was invented. On-device behaviour is still untested. If the first build fails, send the *App build diagnostics* block or the `build-logs` artifact back to the Claude thread.
 
 ## 2. Architecture
 
