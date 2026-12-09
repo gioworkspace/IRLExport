@@ -125,7 +125,7 @@ jobs:
           echo "Using simulator $SIM_ID"
           xcodebuild \
             -project IRLExport.xcodeproj \
-            -scheme IRLExport \
+            -scheme IRLExportTests \
             -destination "id=$SIM_ID" \
             -derivedDataPath build/TestDerivedData \
             CODE_SIGNING_ALLOWED=NO \

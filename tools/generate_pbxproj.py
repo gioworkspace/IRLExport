@@ -360,5 +360,32 @@ os.makedirs(scheme_dir, exist_ok=True)
 with open(os.path.join(scheme_dir, "IRLExport.xcscheme"), "w", encoding="utf-8", newline="\n") as handle:
     handle.write(scheme)
 
+# Test-only scheme: the app target is device-only, so a scheme containing it offers no simulator
+# destination. This scheme builds and runs just the unit-test bundle on the iOS Simulator.
+test_scheme = f"""<?xml version="1.0" encoding="UTF-8"?>
+<Scheme LastUpgradeVersion = "1600" version = "1.7">
+   <BuildAction parallelizeBuildables = "YES" buildImplicitDependencies = "YES">
+      <BuildActionEntries>
+         <BuildActionEntry buildForTesting = "YES" buildForRunning = "NO" buildForProfiling = "NO" buildForArchiving = "NO" buildForAnalyzing = "NO">
+{buildable(test_target, "IRLExportTests.xctest")}
+         </BuildActionEntry>
+      </BuildActionEntries>
+   </BuildAction>
+   <TestAction buildConfiguration = "Debug" selectedDebuggerIdentifier = "Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier = "Xcode.DebuggerFoundation.Launcher.LLDB" shouldUseLaunchSchemeArgsEnv = "YES">
+      <Testables>
+         <TestableReference skipped = "NO">
+{buildable(test_target, "IRLExportTests.xctest")}
+         </TestableReference>
+      </Testables>
+   </TestAction>
+   <LaunchAction buildConfiguration = "Debug" launchStyle = "0" useCustomWorkingDirectory = "NO" ignoresPersistentStateOnLaunch = "NO" debugDocumentVersioning = "YES" allowLocationSimulation = "YES"></LaunchAction>
+   <ProfileAction buildConfiguration = "Release" shouldUseLaunchSchemeArgsEnv = "YES" useCustomWorkingDirectory = "NO" debugDocumentVersioning = "YES"></ProfileAction>
+   <AnalyzeAction buildConfiguration = "Debug"></AnalyzeAction>
+   <ArchiveAction buildConfiguration = "Release" revealArchiveInOrganizer = "YES"></ArchiveAction>
+</Scheme>
+"""
+with open(os.path.join(scheme_dir, "IRLExportTests.xcscheme"), "w", encoding="utf-8", newline="\n") as handle:
+    handle.write(test_scheme)
+
 print(f"app sources: {len(app_sources)}  test sources: {len(test_sources)} (+{len(core_sources)} shared core)")
 print(f"project: {app_target} app, {test_target} tests, root {project_id}")
