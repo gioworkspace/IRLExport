@@ -2,6 +2,8 @@ import ARKit
 import AVFoundation
 import Foundation
 import RealityKit
+// ObjectCaptureSession ships in RealityKit's SwiftUI cross-import overlay, so SwiftUI must be imported too.
+import SwiftUI
 
 /// Read-only hardware and permission checks. Nothing here starts a camera or AR session.
 @MainActor

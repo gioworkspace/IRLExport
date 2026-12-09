@@ -1,6 +1,8 @@
 import Foundation
 import Observation
 import RealityKit
+// ObjectCaptureSession ships in RealityKit's SwiftUI cross-import overlay, so SwiftUI must be imported too.
+import SwiftUI
 
 /// Mirror of `ObjectCaptureSession.CaptureState` that is Equatable and UI-friendly.
 enum CaptureStage: Equatable {
