@@ -104,7 +104,7 @@ struct ScannerView: View {
             }
             .foregroundStyle(LCD.ink)
             .place(map.rect(124, 1012, 764, 1350))
-        } else if let session = capture.session {
+        } else if let session = capture.session, canShowCameraView(session) {
             // The native view keeps its own bounding box, dial, gestures and colours.
             ObjectCaptureView(session: session)
                 .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
@@ -116,6 +116,21 @@ struct ScannerView: View {
                 ProgressView().tint(.white)
             }
             .place(camera)
+        }
+    }
+
+    /// ObjectCaptureView traps if it is created for a session that has already failed (for example
+    /// when iOS refuses to start for lack of storage), so it is only built while the session is live.
+    private func canShowCameraView(_ session: ObjectCaptureSession) -> Bool {
+        // The session's own state is read directly: it can fail inside start() before our
+        // mirrored stage catches up.
+        switch session.state {
+        case .failed, .completed: return false
+        default: break
+        }
+        switch capture.stage {
+        case .initializing, .ready, .detecting, .capturing, .finishing: return true
+        case .notStarted, .completed, .failed: return false
         }
     }
 

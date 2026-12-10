@@ -20,11 +20,11 @@ enum StorageProfile: String, Codable, CaseIterable, Identifiable, Sendable {
     var thresholds: StorageThresholds {
         switch self {
         case .compact:
-            return StorageThresholds(captureMinimum: 700 * Int64.mb, reconstructionMinimum: 450 * Int64.mb, critical: 200 * Int64.mb)
+            return StorageThresholds(captureMinimum: StorageBudget.appleCaptureMinimum, reconstructionMinimum: 1_000 * Int64.mb, critical: 300 * Int64.mb)
         case .standard:
-            return StorageThresholds(captureMinimum: 1_000 * Int64.mb, reconstructionMinimum: 600 * Int64.mb, critical: 250 * Int64.mb)
+            return StorageThresholds(captureMinimum: 4_500 * Int64.mb, reconstructionMinimum: 1_500 * Int64.mb, critical: 400 * Int64.mb)
         case .cautious:
-            return StorageThresholds(captureMinimum: 2_000 * Int64.mb, reconstructionMinimum: 1_000 * Int64.mb, critical: 400 * Int64.mb)
+            return StorageThresholds(captureMinimum: 6_000 * Int64.mb, reconstructionMinimum: 2_000 * Int64.mb, critical: 600 * Int64.mb)
         }
     }
 }
@@ -50,8 +50,12 @@ enum StorageVerdict: Equatable, Sendable {
 }
 
 enum StorageBudget {
+    /// Apple's ObjectCaptureSession refuses to start below about 4 GB free
+    /// (`insufficientStorage(requiredBytes: 4000000000)`), so no profile may go lower.
+    static let appleCaptureMinimum: Int64 = 4_000_000_000
+
     /// Below this, a scan may still start but the app warns that space is low.
-    static let recommendedForCapture: Int64 = 1_500 * Int64.mb
+    static let recommendedForCapture: Int64 = 6_000 * Int64.mb
 
     static func isTight(available: Int64?) -> Bool {
         guard let available else { return false }
