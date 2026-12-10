@@ -13,20 +13,42 @@ struct LibraryView: View {
     @State private var shareItem: ShareItem?
     @State private var errorMessage: String?
 
+    private let kind = IRLChassisKind.tall
+
     var body: some View {
-        IRLChassis {
-            VStack(spacing: 10) {
-                IRLHeader(
-                    tagLines: ["REAL → 3D → GAME"],
-                    leading: IRLHeaderAction(systemImage: "chevron.left", label: "Back") { dismiss() }
-                )
-                libraryScreen
-                controls
-                IRLBottomNav(current: .library, newScanEnabled: DeviceCapabilities.objectCaptureSupported) { key in
-                    IRLNavigation.handle(key, navigator: navigator)
+        IRLDevice(kind: kind) { map in
+            LCDScreen(map: map, glass: map.mainGlass(kind)) {
+                LCDTitleLine(map: map, title: "Model library", trailing: "\(completed.count) items")
+                list(map)
+                LCDRule(map: map)
+                HStack(spacing: map.len(12)) {
+                    Text("STORAGE")
+                    LCDSegments(map: map, fraction: app.storage.usedFraction ?? 0, count: 10, height: 22)
+                        .frame(maxWidth: map.len(260))
+                    Spacer(minLength: map.len(4))
+                    Text("\(Format.bytes(app.storage.availableBytes)) FREE").lineLimit(1).minimumScaleFactor(0.7)
                 }
+                .font(map.font(19))
+                .padding(.top, map.len(10))
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Device storage, \(Format.bytes(app.storage.availableBytes)) free")
             }
-            .padding(.vertical, 6)
+            IRLRoundKey(map: map, kind: kind, side: .left, symbol: "chevron.left", accessibility: "Back") { dismiss() }
+            IRLPillKey(map: map, kind: kind, title: "OPEN  ▶", enabled: selectedProject != nil) {
+                if let selectedProject { navigator.push(.model(selectedProject.id)) }
+            }
+            IRLRoundKey(map: map, kind: kind, side: .right, symbol: "square.and.arrow.up", accessibility: "Export selected model",
+                        enabled: selectedProject != nil) {
+                if let selectedProject { share(selectedProject) }
+            }
+            IRLDPadKeys(
+                map: map,
+                onUp: { moveSelection(by: -1) },
+                onDown: { moveSelection(by: 1) },
+                onLeft: { dismiss() },
+                onRight: { if let selectedProject { navigator.push(.model(selectedProject.id)) } },
+                onCenter: { if let selectedProject { navigator.push(.model(selectedProject.id)) } }
+            )
         }
         .onAppear { normaliseSelection() }
         .onChange(of: completed.map(\.id)) { _, _ in normaliseSelection() }
@@ -65,96 +87,61 @@ struct LibraryView: View {
         }
     }
 
-    // MARK: LCD
+    // MARK: LCD list
 
-    private var libraryScreen: some View {
-        IRLLCD(padding: 12) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .center, spacing: 10) {
-                    Image(systemName: "folder")
-                        .font(.title3)
-                        .accessibilityHidden(true)
-                    Text("MODEL LIBRARY")
-                        .font(IRLTheme.mono(.headline, weight: .semibold))
-                        .accessibilityAddTraits(.isHeader)
-                    Spacer(minLength: 6)
-                    VStack(alignment: .trailing, spacing: 1) {
-                        Text("\(completed.count) ITEMS")
-                        Text("\(Format.bytes(app.storage.availableBytes)) FREE")
+    private func list(_ map: IRLMap) -> some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if app.projects.isEmpty {
+                        VStack(alignment: .leading, spacing: map.len(10)) {
+                            Text("NO MODELS YET.").font(map.font(24, bold: true))
+                            Text("GO BACK AND PRESS NEW SCAN TO CAPTURE AN OBJECT. EVERYTHING STAYS ON THIS IPHONE.")
+                                .font(map.font(19)).fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(.vertical, map.len(20))
                     }
-                    .font(IRLTheme.mono(.caption, weight: .semibold))
-                    .monospacedDigit()
-                }
-                IRLLCDDivider()
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 2) {
-                            if app.projects.isEmpty {
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Text("NO MODELS YET.")
-                                        .font(IRLTheme.mono(.callout, weight: .semibold))
-                                    Text("Press Scan or New Scan to capture an object. Everything stays on this iPhone.")
-                                        .font(.footnote)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-                                .padding(.vertical, 12)
-                            }
-                            ForEach(completed) { project in
-                                Button {
-                                    selectedID = project.id
-                                    navigator.push(.model(project.id))
-                                } label: {
-                                    LCDProjectRow(project: project, isSelected: selectedID == project.id)
-                                }
-                                .buttonStyle(.plain)
-                                .id(project.id)
-                                .accessibilityAddTraits(selectedID == project.id ? .isSelected : [])
-                                .contextMenu {
-                                    Button { navigator.push(.model(project.id)) } label: { Label("Preview", systemImage: "cube") }
-                                    Button { share(project) } label: { Label("Share USDZ", systemImage: "square.and.arrow.up") }
-                                    Button { beginRename(project) } label: { Label("Rename", systemImage: "pencil") }
-                                    Button(role: .destructive) { deleteTarget = project } label: { Label("Delete", systemImage: "trash") }
-                                }
-                            }
-                            if !recoverable.isEmpty {
-                                IRLLCDDivider().padding(.vertical, 6)
-                                Text("AWAITING RECONSTRUCTION")
-                                    .font(IRLTheme.mono(.caption, weight: .semibold))
-                                Text("These captures kept their images after an interruption or failure. Reconstruct them without rescanning, or discard them to free space.")
-                                    .font(.caption)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .padding(.bottom, 4)
-                                ForEach(recoverable) { project in
-                                    RecoverableRow(project: project, canReconstruct: !app.hasBusyFlow) {
-                                        reconstruct(project)
-                                    } onDiscard: {
-                                        deleteTarget = project
-                                    }
-                                }
+                    ForEach(Array(completed.enumerated()), id: \.element.id) { index, project in
+                        if index > 0 { LCDRule(map: map, weight: 1.5) }
+                        Button {
+                            selectedID = project.id
+                            navigator.push(.model(project.id))
+                        } label: {
+                            LCDProjectRow(map: map, project: project, isSelected: selectedID == project.id, nameSize: 24, detailSize: 20)
+                                .frame(height: map.len(96))
+                        }
+                        .buttonStyle(.plain)
+                        .id(project.id)
+                        .accessibilityAddTraits(selectedID == project.id ? .isSelected : [])
+                        .contextMenu {
+                            Button { navigator.push(.model(project.id)) } label: { Label("Preview", systemImage: "cube") }
+                            Button { share(project) } label: { Label("Share USDZ", systemImage: "square.and.arrow.up") }
+                            Button { beginRename(project) } label: { Label("Rename", systemImage: "pencil") }
+                            Button(role: .destructive) { deleteTarget = project } label: { Label("Delete", systemImage: "trash") }
+                        }
+                    }
+                    if !recoverable.isEmpty {
+                        LCDRule(map: map).padding(.vertical, map.len(10))
+                        Text("AWAITING BUILD").font(map.font(21, bold: true))
+                        Text("THESE CAPTURES KEPT THEIR PHOTOS AFTER AN INTERRUPTION. BUILD THEM WITHOUT RESCANNING, OR DISCARD THEM TO FREE SPACE.")
+                            .font(map.font(17)).fixedSize(horizontal: false, vertical: true)
+                            .padding(.bottom, map.len(8))
+                        ForEach(recoverable) { project in
+                            RecoverableRow(map: map, project: project, canReconstruct: !app.hasBusyFlow) {
+                                reconstruct(project)
+                            } onDiscard: {
+                                deleteTarget = project
                             }
                         }
                     }
-                    .scrollIndicators(.visible)
-                    .refreshable { await app.reloadProjects() }
-                    .onChange(of: selectedID) { _, id in
-                        guard let id else { return }
-                        withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id) }
-                    }
                 }
-                .frame(maxHeight: .infinity)
-                IRLLCDDivider()
-                HStack(spacing: 8) {
-                    Text("STORAGE")
-                        .font(IRLTheme.mono(.caption, weight: .semibold))
-                    IRLStorageSegments(fraction: app.storage.usedFraction, segments: 10)
-                    Spacer(minLength: 4)
-                    Text("\(Format.bytes(app.storage.availableBytes)) FREE")
-                        .font(IRLTheme.mono(.caption, weight: .semibold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Device storage, \(Format.bytes(app.storage.availableBytes)) free")
+                .padding(.vertical, map.len(6))
+            }
+            .scrollIndicators(.hidden)
+            .refreshable { await app.reloadProjects() }
+            .onChange(of: selectedID) { _, id in
+                guard let id else { return }
+                withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id) }
             }
         }
         .frame(maxHeight: .infinity)
@@ -164,40 +151,6 @@ struct LibraryView: View {
 
     private var selectedProject: ProjectMetadata? {
         completed.first { $0.id == selectedID }
-    }
-
-    private var controls: some View {
-        HStack(alignment: .center, spacing: 12) {
-            IRLDPad(
-                canMove: completed.count > 1,
-                canConfirm: selectedProject != nil,
-                onUp: { moveSelection(by: -1) },
-                onDown: { moveSelection(by: 1) },
-                onConfirm: {
-                    if let selectedProject { navigator.push(.model(selectedProject.id)) }
-                },
-                confirmLabel: "Open selected model"
-            )
-            Spacer(minLength: 0)
-            VStack(spacing: 10) {
-                Button {
-                    navigator.push(.setup)
-                } label: {
-                    Label("Scan", systemImage: "viewfinder")
-                }
-                .buttonStyle(IRLHardwareButtonStyle())
-                .disabled(!DeviceCapabilities.objectCaptureSupported || app.hasBusyFlow)
-                Button {
-                    if let selectedProject { share(selectedProject) }
-                } label: {
-                    Label("Export", systemImage: "square.and.arrow.up")
-                }
-                .buttonStyle(IRLHardwareButtonStyle(selected: selectedProject != nil))
-                .disabled(selectedProject == nil)
-                .accessibilityHint("Shares the selected model's USDZ file")
-            }
-            .frame(maxWidth: 190)
-        }
     }
 
     private func moveSelection(by offset: Int) {
@@ -260,38 +213,42 @@ struct LibraryView: View {
 }
 
 private struct RecoverableRow: View {
+    let map: IRLMap
     let project: ProjectMetadata
     let canReconstruct: Bool
     let onReconstruct: () -> Void
     let onDiscard: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: map.len(8)) {
             HStack {
-                Text(project.name)
-                    .font(IRLTheme.mono(.callout, weight: .semibold))
-                    .lineLimit(1)
+                Text(project.name.uppercased()).font(map.font(21)).lineLimit(1)
                 Spacer()
-                Text("\(project.capturedImageCount) PHOTOS")
-                    .font(IRLTheme.mono(.caption))
+                Text("\(project.capturedImageCount) PHOTOS").font(map.font(18))
             }
             if let error = project.lastErrorDescription {
-                Label(error, systemImage: "exclamationmark.triangle.fill")
-                    .font(.footnote.weight(.medium))
-                    .fixedSize(horizontal: false, vertical: true)
+                Text("! " + error.uppercased()).font(map.font(17)).fixedSize(horizontal: false, vertical: true)
             }
-            HStack(spacing: 8) {
-                Button(action: onReconstruct) {
-                    Label("Reconstruct", systemImage: "cube")
-                }
-                .buttonStyle(IRLHardwareButtonStyle(selected: canReconstruct, compact: true))
-                .disabled(!canReconstruct)
-                Button(role: .destructive, action: onDiscard) {
-                    Label("Discard", systemImage: "trash")
-                }
-                .buttonStyle(IRLHardwareButtonStyle(compact: true))
+            HStack(spacing: map.len(14)) {
+                lcdButton("▶ BUILD", enabled: canReconstruct, action: onReconstruct)
+                lcdButton("✕ DISCARD", enabled: true, action: onDiscard)
             }
         }
-        .padding(.vertical, 8)
+        .foregroundStyle(LCD.ink)
+        .padding(.vertical, map.len(8))
+    }
+
+    private func lcdButton(_ title: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(map.font(20, bold: true))
+                .foregroundStyle(LCD.glass)
+                .padding(.horizontal, map.len(12))
+                .padding(.vertical, map.len(5))
+                .background(LCD.ink)
+                .opacity(enabled ? 1 : 0.4)
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
     }
 }

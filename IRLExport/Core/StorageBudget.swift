@@ -20,11 +20,11 @@ enum StorageProfile: String, Codable, CaseIterable, Identifiable, Sendable {
     var thresholds: StorageThresholds {
         switch self {
         case .compact:
-            return StorageThresholds(captureMinimum: 1_000 * Int64.mb, reconstructionMinimum: 600 * Int64.mb, critical: 250 * Int64.mb)
+            return StorageThresholds(captureMinimum: 700 * Int64.mb, reconstructionMinimum: 450 * Int64.mb, critical: 200 * Int64.mb)
         case .standard:
-            return StorageThresholds(captureMinimum: 1_500 * Int64.mb, reconstructionMinimum: 800 * Int64.mb, critical: 350 * Int64.mb)
+            return StorageThresholds(captureMinimum: 1_000 * Int64.mb, reconstructionMinimum: 600 * Int64.mb, critical: 250 * Int64.mb)
         case .cautious:
-            return StorageThresholds(captureMinimum: 2_500 * Int64.mb, reconstructionMinimum: 1_200 * Int64.mb, critical: 500 * Int64.mb)
+            return StorageThresholds(captureMinimum: 2_000 * Int64.mb, reconstructionMinimum: 1_000 * Int64.mb, critical: 400 * Int64.mb)
         }
     }
 }
@@ -50,6 +50,14 @@ enum StorageVerdict: Equatable, Sendable {
 }
 
 enum StorageBudget {
+    /// Below this, a scan may still start but the app warns that space is low.
+    static let recommendedForCapture: Int64 = 1_500 * Int64.mb
+
+    static func isTight(available: Int64?) -> Bool {
+        guard let available else { return false }
+        return available < recommendedForCapture
+    }
+
     static func checkCapture(available: Int64?, thresholds: StorageThresholds) -> StorageVerdict {
         check(available: available, required: thresholds.captureMinimum)
     }

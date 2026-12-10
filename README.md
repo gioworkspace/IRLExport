@@ -61,12 +61,14 @@ Docs/                                   Guides, checklist, limitations, implemen
 
 ## Design
 
-The interface follows the approved references in the **IRL Export Design Kit** (Home, Scanner, Reconstruction, Library and Model Complete): translucent violet casing over a visible circuit board, the IRL EXPORT wordmark, green LCD panels, status LEDs and moulded hardware keys.
+Every screen is the kit's approved Home mockup itself: the photographed violet casing, circuit board, wordmark, LCD screens, keys, D-pad and speaker (`IRLExport/IRLDevice.xcassets`, cut from `04_Home_APPROVED.png` with the screens emptied and the key labels removed). Only the screen contents and key labels are drawn live, at the mockup's own positions (`App/Design/IRLDevice.swift`).
 
-- The screens are built from the kit's runtime assets (`IRLHardware.xcassets`) and native SwiftUI, not from screenshots. The reference renders and previews are **not** bundled in the app.
-- Every key, LED, percentage and number is real: LEDs follow the actual workflow state, progress comes from `PhotogrammetrySession`, storage is the device's real free space, and anything that cannot be measured reads "Unavailable". The cube on the Home and Reconstruction LCDs is a neutral illustration, never presented as your model.
-- The D-pad works: up/down move the selection, the centre key opens it. Its left/right arms are moulding only.
-- The live camera and the 3D model are always shown in true colour. Only library thumbnails get the monochrome LCD look.
+- Home is the mockup as approved; its menu, NEW SCAN key, round keys, recent models and D-pad all work. The lantern art on the Home screen is decoration from the mockup, never presented as your model.
+- Other screens use the same device: Setup, Processing and Model keep both screens; Library and Settings use a taller main screen; the Scanner grows the main screen down to the keys so the camera is as large as possible.
+- Every number is real: progress comes from `PhotogrammetrySession`, storage is the device's real free space, and anything that cannot be measured reads "Unavailable" or shows a moving bar instead of a percentage.
+- The D-pad works: up/down move the selection, centre opens it, left/right change a value where there is one.
+- The live camera and the 3D model are always shown in true colour. Only library thumbnails get the printed LCD look.
+- LCD text uses JetBrains Mono (bundled; licence in `Docs/licenses/`).
 - App icon: the kit's default icon. The kit's alternative Y2K icon is not used unless you ask for it.
 - Bundle identifier: `local.irlexport.app`.
 

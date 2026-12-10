@@ -8,7 +8,7 @@ struct ScanFlowView: View {
 
     var body: some View {
         ZStack {
-            IRLTheme.navy.ignoresSafeArea()
+            Color.black.ignoresSafeArea()
             content
         }
         .task {
@@ -63,34 +63,22 @@ private struct PreparingView: View {
     let onCancel: (() -> Void)?
 
     var body: some View {
-        IRLChassis {
-            VStack(spacing: 12) {
-                IRLHeader(status: IRLStatus(state: .warning, label: "STARTING"))
-                IRLStepPills(steps: ["SETUP", "SCAN", "PROCESS"], active: activeStep)
-                Spacer(minLength: 0)
-                IRLLCD(padding: 20) {
-                    VStack(spacing: 14) {
-                        ZStack {
-                            IRLWireCubeIllustration().padding(12)
-                            IRLCornerBrackets()
-                        }
-                        .frame(height: 150)
-                        HStack(spacing: 10) {
-                            ProgressView().tint(IRLTheme.ink)
-                            Text(title.uppercased() + "…")
-                                .font(IRLTheme.mono(.headline, weight: .semibold))
-                        }
-                    }
-                    .frame(maxWidth: .infinity)
-                }
-                Spacer(minLength: 0)
-                if let onCancel {
-                    Button("Cancel", action: onCancel)
-                        .buttonStyle(IRLHardwareButtonStyle())
-                        .padding(.bottom, 8)
-                }
+        IRLDevice(kind: .standard) { map in
+            LCDScreen(map: map, glass: map.mainGlass(.standard)) {
+                LCDTitleLine(map: map, title: title, trailing: "\(activeStep)/3")
+                Spacer()
+                LCDSegments(map: map, fraction: nil, count: 20)
+                Text("PLEASE WAIT…").font(map.font(22)).padding(.top, map.len(16))
+                Spacer()
             }
-            .padding(.vertical, 8)
+            LCDScreen(map: map, glass: map.lowerGlass, inset: 22) {
+                LCDTitleLine(map: map, title: "Session", size: 24)
+                Text("KEEP IRL EXPORT OPEN. EVERYTHING RUNS ON THIS IPHONE.")
+                    .font(map.font(19)).padding(.top, map.len(12)).fixedSize(horizontal: false, vertical: true)
+            }
+            IRLRoundKey(map: map, kind: .standard, side: .left, symbol: nil, accessibility: "Unused", enabled: false) {}
+            IRLPillKey(map: map, kind: .standard, title: "CANCEL", enabled: onCancel != nil) { onCancel?() }
+            IRLRoundKey(map: map, kind: .standard, side: .right, symbol: nil, accessibility: "Unused", enabled: false) {}
         }
     }
 }
@@ -103,69 +91,64 @@ struct FailureView: View {
     @State private var errorMessage: String?
 
     var body: some View {
-        IRLChassis {
-            ScrollView {
-                VStack(spacing: 12) {
-                    IRLHeader(status: IRLStatus(state: .error, label: "ERROR"))
-                    IRLLCD(padding: 18) {
-                        VStack(alignment: .leading, spacing: 12) {
-                            IRLLCDTitle(text: title, systemImage: icon)
-                            IRLLCDDivider()
-                            Text(failure.message)
-                                .font(.body)
-                                .fixedSize(horizontal: false, vertical: true)
-                            if failure.recovery == .retryReconstruction {
-                                Text("The capture images are kept in the Library, so you can also retry later.")
-                                    .font(.footnote)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                            if let errorMessage {
-                                Label(errorMessage, systemImage: "exclamationmark.triangle.fill")
-                                    .font(.footnote.weight(.medium))
-                            }
-                            HStack(spacing: 18) {
-                                IRLIndicator(state: captureLED, label: "CAPTURE", labelColor: IRLTheme.ink)
-                                IRLIndicator(state: processLED, label: "PROCESS", labelColor: IRLTheme.ink)
-                                IRLIndicator(state: .off, label: "EXPORT", labelColor: IRLTheme.ink)
-                            }
-                            .padding(.top, 4)
+        IRLDevice(kind: .standard) { map in
+            LCDScreen(map: map, glass: map.mainGlass(.standard)) {
+                LCDTitleLine(map: map, title: title, trailing: "Error")
+                ScrollView {
+                    VStack(alignment: .leading, spacing: map.len(10)) {
+                        Text(failure.message.uppercased()).font(map.font(20)).fixedSize(horizontal: false, vertical: true)
+                        if failure.recovery == .retryReconstruction {
+                            Text("THE PHOTOS ARE KEPT IN THE LIBRARY, SO YOU CAN ALSO RETRY LATER.")
+                                .font(map.font(18)).fixedSize(horizontal: false, vertical: true)
+                        }
+                        if let errorMessage {
+                            Text("! " + errorMessage.uppercased()).font(map.font(18, bold: true)).fixedSize(horizontal: false, vertical: true)
                         }
                     }
-                    VStack(spacing: 10) {
-                        switch failure.recovery {
-                        case .retryReconstruction:
-                            Button {
-                                Task { await flow.runReconstruction() }
-                            } label: {
-                                Label("Retry Reconstruction", systemImage: "arrow.clockwise")
-                            }
-                            .buttonStyle(IRLHardwareButtonStyle(selected: true))
-                        case .restartCapture:
-                            Button {
-                                Task { await restartScan() }
-                            } label: {
-                                Label("Start New Scan", systemImage: "viewfinder")
-                            }
-                            .buttonStyle(IRLHardwareButtonStyle(selected: true))
-                        case .openSettings:
-                            Button {
-                                if let url = URL(string: UIApplication.openSettingsURLString) {
-                                    UIApplication.shared.open(url)
-                                }
-                            } label: {
-                                Label("Open Settings", systemImage: "gearshape")
-                            }
-                            .buttonStyle(IRLHardwareButtonStyle(selected: true))
-                        case .none:
-                            EmptyView()
-                        }
-                        Button("Close") { app.closeFlow() }
-                            .buttonStyle(IRLHardwareButtonStyle())
-                    }
+                    .padding(.top, map.len(10))
                 }
-                .padding(.vertical, 8)
+                .scrollIndicators(.hidden)
             }
-            .scrollIndicators(.hidden)
+            LCDScreen(map: map, glass: map.lowerGlass, inset: 22) {
+                LCDTitleLine(map: map, title: "Session", size: 24)
+                VStack(alignment: .leading, spacing: map.len(12)) {
+                    light(map, isReconstructionFailure ? "✓" : "✕", "Capture")
+                    light(map, isReconstructionFailure ? "✕" : "○", "Process")
+                    light(map, "○", "Export")
+                }
+                .padding(.top, map.len(14))
+            }
+            IRLRoundKey(map: map, kind: .standard, side: .left, symbol: "xmark", accessibility: "Close") { app.closeFlow() }
+            IRLPillKey(map: map, kind: .standard, title: recoveryTitle, action: recover)
+            IRLRoundKey(map: map, kind: .standard, side: .right, symbol: nil, accessibility: "Unused", enabled: false) {}
+        }
+    }
+
+    private func light(_ map: IRLMap, _ mark: String, _ label: String) -> some View {
+        Text(mark + " " + label.uppercased()).font(map.font(22))
+    }
+
+    private var recoveryTitle: String {
+        switch failure.recovery {
+        case .retryReconstruction: return "RETRY  ▶"
+        case .restartCapture: return "NEW SCAN  ▶"
+        case .openSettings: return "SETTINGS  ▶"
+        case .none: return "CLOSE"
+        }
+    }
+
+    private func recover() {
+        switch failure.recovery {
+        case .retryReconstruction:
+            Task { await flow.runReconstruction() }
+        case .restartCapture:
+            Task { await restartScan() }
+        case .openSettings:
+            if let url = URL(string: UIApplication.openSettingsURLString) {
+                UIApplication.shared.open(url)
+            }
+        case .none:
+            app.closeFlow()
         }
     }
 
@@ -175,9 +158,6 @@ struct FailureView: View {
         default: return failure.recovery == .retryReconstruction
         }
     }
-
-    private var captureLED: IRLIndicatorState { isReconstructionFailure ? .ready : .error }
-    private var processLED: IRLIndicatorState { isReconstructionFailure ? .error : .off }
 
     private func restartScan() async {
         let name = flow.project.name
@@ -196,21 +176,10 @@ struct FailureView: View {
         case .unsupportedDevice: return "Device not supported"
         case .insufficientStorage: return "Not enough storage"
         case .captureFailed: return "Capture stopped"
-        case .reconstructionFailed: return "Reconstruction failed"
-        case .invalidOutput: return "Model failed validation"
+        case .reconstructionFailed: return "Build failed"
+        case .invalidOutput: return "Model failed check"
         case .interrupted: return "Interrupted"
         case .fileSystem: return "File error"
-        }
-    }
-
-    private var icon: String {
-        switch failure.kind {
-        case .permissionDenied: return "camera"
-        case .unsupportedDevice: return "iphone.slash"
-        case .insufficientStorage: return "externaldrive.badge.exclamationmark"
-        case .captureFailed, .interrupted: return "exclamationmark.triangle"
-        case .reconstructionFailed, .invalidOutput: return "cube.transparent"
-        case .fileSystem: return "folder.badge.questionmark"
         }
     }
 }

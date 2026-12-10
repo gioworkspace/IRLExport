@@ -12,7 +12,7 @@ Works poorly: shiny metal, glass, mirrors, glossy plastic, plain white or black 
 - Surface: matte and non-reflective, with some texture (a newspaper or patterned cloth under the object helps tracking).
 - Space: you must be able to walk all the way around the object.
 - Battery: start above 50 % or plug in. Reconstruction is heavy.
-- Storage: IRL Export checks before scanning. With the default *Standard* profile it needs 1.5 GB free to start a scan and 0.8 GB to reconstruct.
+- Storage: IRL Export checks before scanning. With the default *Standard* profile it needs 1 GB free to start a scan and 0.6 GB to reconstruct. Below 1.5 GB the app shows a low-space warning, so keep scans short.
 
 ## In the app
 

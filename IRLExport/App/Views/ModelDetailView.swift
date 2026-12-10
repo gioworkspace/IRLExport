@@ -28,37 +28,40 @@ struct ModelDetailView: View {
     @State private var errorMessage: String?
     @State private var isExportingOBJ = false
     @State private var lastOBJExport: OBJExportResult?
+    @State private var selection: String? = "share"
 
     private var project: ProjectMetadata? { app.project(with: projectID) }
 
     var body: some View {
-        IRLChassis {
-            ScrollView {
-                VStack(spacing: 12) {
-                    IRLHeader(
-                        tagLines: ["REAL → 3D → GAME"],
-                        status: context == .scanResult ? IRLStatus(state: .ready, label: "SAVED") : nil,
-                        leading: headerAction
-                    )
-                    if let project, project.isCompleted, let url = app.modelURL(for: project) {
-                        content(project: project, url: url)
-                    } else {
-                        IRLLCD(padding: 18) {
-                            VStack(alignment: .leading, spacing: 8) {
-                                IRLLCDTitle(text: "Model unavailable", systemImage: "cube.transparent")
-                                Text("This model is not in the library any more.")
-                                    .font(.footnote)
-                            }
-                        }
-                    }
-                    IRLBottomNav(current: context == .scanResult ? .newScan : .library, newScanEnabled: DeviceCapabilities.objectCaptureSupported) { key in
-                        navigate(key)
-                    }
-                    .padding(.bottom, 8)
+        IRLDevice(kind: .standard) { map in
+            if let project, project.isCompleted, let url = app.modelURL(for: project) {
+                modelScreen(map, project: project, url: url)
+                LCDScreen(map: map, glass: map.lowerGlass, inset: 22) {
+                    LCDTitleLine(map: map, title: context == .scanResult ? "Scan complete" : "Export as", size: 24)
+                    LCDMenuList(map: map, items: menuItems(project: project, url: url), selection: $selection, textSize: 21)
                 }
-                .padding(.vertical, 8)
+                IRLRoundKey(map: map, kind: .standard, side: .left, symbol: context == .scanResult ? "checkmark" : "chevron.left",
+                            accessibility: context == .scanResult ? "Done" : "Back") { leave() }
+                IRLPillKey(map: map, kind: .standard, title: "EXPORT  ▶") { shareUSDZ(project: project, url: url) }
+                IRLRoundKey(map: map, kind: .standard, side: .right, symbol: nil, text: "3D", accessibility: "View in 3D and AR") {
+                    quickLookURL = url
+                }
+                let items = menuItems(project: project, url: url)
+                IRLDPadKeys(
+                    map: map,
+                    onUp: { selection = LCDMenuList.move(items, from: selection, by: -1) },
+                    onDown: { selection = LCDMenuList.move(items, from: selection, by: 1) },
+                    onLeft: { leave() },
+                    onCenter: { LCDMenuList.activate(items, selection) }
+                )
+            } else {
+                LCDScreen(map: map, glass: map.mainGlass(.standard)) {
+                    LCDTitleLine(map: map, title: "Model unavailable")
+                    Text("THIS MODEL IS NOT IN THE LIBRARY ANY MORE.").font(map.font(20)).padding(.top, map.len(12))
+                }
+                IRLRoundKey(map: map, kind: .standard, side: .left, symbol: "chevron.left", accessibility: "Back") { leave() }
+                IRLPillKey(map: map, kind: .standard, title: "BACK") { leave() }
             }
-            .scrollIndicators(.hidden)
         }
         .quickLookPreview($quickLookURL)
         .sheet(item: $shareItem, onDismiss: { cleanupShare() }) { item in
@@ -100,74 +103,86 @@ struct ModelDetailView: View {
         }
     }
 
-    private var headerAction: IRLHeaderAction {
+    private func leave() {
         switch context {
-        case .scanResult:
-            return IRLHeaderAction(systemImage: "checkmark", label: "Done", action: { app.closeFlow() })
-        case .library:
-            return IRLHeaderAction(systemImage: "chevron.left", label: "Back", action: { dismiss() })
+        case .scanResult: app.closeFlow()
+        case .library: dismiss()
         }
     }
 
-    private func navigate(_ key: IRLNavKey) {
-        if context == .scanResult {
-            app.closeFlow()
-        }
-        IRLNavigation.handle(key, navigator: navigator)
-    }
+    // MARK: Main screen: the model in full colour, with its real statistics
 
     @ViewBuilder
-    private func content(project: ProjectMetadata, url: URL) -> some View {
-        IRLLCD(padding: 14) {
-            VStack(alignment: .leading, spacing: 12) {
-                IRLLCDTitle(
-                    text: context == .scanResult ? "Scan complete" : "Model",
-                    systemImage: context == .scanResult ? "checkmark.square.fill" : "cube"
-                )
-                IRLViewport {
-                    ModelPreviewView(url: url)
-                        .id(url)
-                }
-                .frame(height: 380)
-                .overlay {
-                    IRLCornerBrackets(color: IRLTheme.pale.opacity(0.8), length: 20)
-                        .padding(14)
-                }
-                Text("DRAG ROTATE · PINCH ZOOM · DOUBLE-TAP RESET")
-                    .font(IRLTheme.mono(.caption2))
-                    .frame(maxWidth: .infinity)
-                Text(project.name)
-                    .font(IRLTheme.mono(.headline, weight: .semibold))
-                    .lineLimit(2)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(IRLTheme.ink, lineWidth: 1.5))
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12, alignment: .topLeading), GridItem(.flexible(), alignment: .topLeading)], spacing: 10) {
-                    stat("triangle", Format.count(project.statistics?.vertexCount), "Vertices")
-                    stat("triangle.fill", Format.count(project.statistics?.triangleCount), "Triangles")
-                    stat("cube", Format.dimensions(project.statistics?.dimensions), "Dimensions (approx.)")
-                    stat("doc", "USDZ", usdzCaption(project))
-                }
-                HStack(spacing: 10) {
-                    Button {
-                        quickLookURL = url
-                    } label: {
-                        Label("View 3D", systemImage: "cube")
-                    }
-                    .buttonStyle(IRLHardwareButtonStyle())
-                    .accessibilityHint("Opens the system viewer with object and AR modes")
-                    Button {
-                        shareUSDZ(project: project, url: url)
-                    } label: {
-                        Label("Export", systemImage: "square.and.arrow.up")
-                    }
-                    .buttonStyle(IRLHardwareButtonStyle(selected: true))
-                }
+    private func modelScreen(_ map: IRLMap, project: ProjectMetadata, url: URL) -> some View {
+        ModelPreviewView(url: url)
+            .id(url)
+            .clipShape(RoundedRectangle(cornerRadius: map.len(14), style: .continuous))
+            .overlay(alignment: .bottom) {
+                Text("DRAG · PINCH · DOUBLE-TAP")
+                    .font(map.font(15))
+                    .foregroundStyle(.white.opacity(0.8))
+                    .padding(.bottom, map.len(8))
+                    .allowsHitTesting(false)
             }
+            .place(map.rect(112, 427, 560, 790))
+        VStack(alignment: .leading, spacing: map.len(6)) {
+            Button {
+                renameText = project.name
+                isRenaming = true
+            } label: {
+                Text(project.name.uppercased())
+                    .font(map.font(22, bold: true))
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Rename")
+            LCDRule(map: map, weight: 1.5)
+            stat(map, "Vertices", Format.count(project.statistics?.vertexCount))
+            stat(map, "Triangles", Format.count(project.statistics?.triangleCount))
+            stat(map, "Size", Format.dimensions(project.statistics?.dimensions))
+            stat(map, "File", usdzCaption(project))
+            Spacer(minLength: 0)
         }
-        optionsScreen(project: project, url: url)
-        detailsScreen(project: project)
+        .foregroundStyle(LCD.ink)
+        .place(map.rect(574, 432, 772, 790))
+    }
+
+    private func stat(_ map: IRLMap, _ caption: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: map.len(2)) {
+            Text(caption.uppercased()).font(map.font(16))
+            Text(value.uppercased()).font(map.font(20)).lineLimit(1).minimumScaleFactor(0.5)
+        }
+        .padding(.top, map.len(8))
+        .accessibilityElement(children: .combine)
+    }
+
+    // MARK: Lower screen: export options and details
+
+    private func menuItems(project: ProjectMetadata, url: URL) -> [LCDMenuItem] {
+        var items: [LCDMenuItem] = [
+            LCDMenuItem(id: "share", title: "Share USDZ", value: "AR / FILES", action: { shareUSDZ(project: project, url: url) }),
+            LCDMenuItem(id: "save", title: "Save USDZ to Files", value: "EXPORTS", action: { saveToExports(project: project, url: url) }),
+            LCDMenuItem(id: "obj", title: isExportingOBJ ? "Exporting OBJ…" : "OBJ + MTL (beta)", value: "BLENDER / GODOT",
+                        enabled: !isExportingOBJ, action: { Task { await exportOBJ(project: project, url: url) } }),
+            LCDMenuItem(id: "view", title: "View in 3D / AR", action: { quickLookURL = url }),
+            LCDMenuItem(id: "rename", title: "Rename", action: { renameText = project.name; isRenaming = true }),
+        ]
+        if project.hasRetainedImages {
+            items.append(LCDMenuItem(id: "images", title: "Delete kept photos", action: { confirmDeleteImages = true }))
+        }
+        items.append(LCDMenuItem(id: "delete", title: "Delete model", action: { confirmDelete = true }))
+        items.append(.header("Details"))
+        items.append(.info("Format", "USDZ"))
+        items.append(.info("File size", Format.bytes(project.modelByteCount)))
+        items.append(.info("Meshes", Format.count(project.statistics?.meshCount)))
+        items.append(.info("Texture maps", Format.count(project.statistics?.textureCount)))
+        items.append(.info("Preset", project.preset.displayName))
+        items.append(.info("Photos · passes", "\(project.capturedImageCount) · \(project.completedPasses)"))
+        items.append(.info("Detail", "Reduced"))
+        items.append(.info("Created", Format.date(project.createdAt)))
+        return items
     }
 
     private func usdzCaption(_ project: ProjectMetadata) -> String {
@@ -176,101 +191,6 @@ struct ModelDetailView: View {
             return "Textured · \(size)"
         }
         return size
-    }
-
-    private func stat(_ systemImage: String, _ value: String, _ caption: String) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: systemImage)
-                .font(.callout)
-                .frame(width: 20)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(value)
-                    .font(IRLTheme.mono(.callout, weight: .semibold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                Text(caption)
-                    .font(.caption)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-            }
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    private func optionsScreen(project: ProjectMetadata, url: URL) -> some View {
-        IRLLCD(padding: 14) {
-            VStack(alignment: .leading, spacing: 10) {
-                IRLLCDTitle(text: "Options", systemImage: "slider.horizontal.3")
-                HStack(spacing: 8) {
-                    Button {
-                        saveToExports(project: project, url: url)
-                    } label: {
-                        Label("Save USDZ", systemImage: "folder")
-                    }
-                    .buttonStyle(IRLHardwareButtonStyle(compact: true))
-                    Button {
-                        Task { await exportOBJ(project: project, url: url) }
-                    } label: {
-                        if isExportingOBJ {
-                            ProgressView().tint(IRLTheme.ink)
-                        } else {
-                            Label("OBJ (Beta)", systemImage: "shippingbox")
-                        }
-                    }
-                    .buttonStyle(IRLHardwareButtonStyle(compact: true))
-                    .disabled(isExportingOBJ)
-                    .accessibilityLabel("Export OBJ, experimental")
-                }
-                HStack(spacing: 8) {
-                    Button {
-                        renameText = project.name
-                        isRenaming = true
-                    } label: {
-                        Label("Rename", systemImage: "pencil")
-                    }
-                    .buttonStyle(IRLHardwareButtonStyle(compact: true))
-                    Button(role: .destructive) {
-                        confirmDelete = true
-                    } label: {
-                        Label("Delete", systemImage: "trash")
-                    }
-                    .buttonStyle(IRLHardwareButtonStyle(compact: true))
-                }
-                if project.hasRetainedImages {
-                    Button {
-                        confirmDeleteImages = true
-                    } label: {
-                        Label("Delete Kept Source Images", systemImage: "photo.stack")
-                    }
-                    .buttonStyle(IRLHardwareButtonStyle(compact: true))
-                }
-                Text("USDZ is the primary format and keeps geometry, UVs, textures, materials and real-world scale exactly as reconstructed. Save USDZ copies the file to the Exports folder, visible in the Files app under On My iPhone › IRL Export and in the Apple Devices app on Windows.")
-                    .font(.caption)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    private func detailsScreen(project: ProjectMetadata) -> some View {
-        IRLLCD(padding: 14) {
-            VStack(alignment: .leading, spacing: 0) {
-                IRLLCDTitle(text: "Details", systemImage: "info.circle")
-                    .padding(.bottom, 6)
-                IRLLCDRow(label: "Format", value: "USDZ")
-                IRLLCDRow(label: "File size", value: Format.bytes(project.modelByteCount))
-                IRLLCDRow(label: "Meshes", value: Format.count(project.statistics?.meshCount))
-                IRLLCDRow(label: "Texture maps", value: Format.count(project.statistics?.textureCount))
-                IRLLCDRow(label: "Preset", value: project.preset.displayName)
-                IRLLCDRow(label: "Photos · passes", value: "\(project.capturedImageCount) · \(project.completedPasses)")
-                IRLLCDRow(label: "Detail level", value: "Reduced (on-device)")
-                IRLLCDRow(label: "Created", value: Format.date(project.createdAt))
-                Text("Dimensions come from the model's bounding box in metres. Values that could not be read reliably show “Unavailable”.")
-                    .font(.caption)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 6)
-            }
-        }
     }
 
     // MARK: Actions

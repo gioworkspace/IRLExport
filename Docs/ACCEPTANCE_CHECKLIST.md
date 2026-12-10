@@ -86,7 +86,7 @@ A green build does **not** prove that scanning works. Only this checklist does. 
 
 - [ ] K1. Three scans in a row without restarting the app all reconstruct successfully.
 - [ ] K2. **New Scan** is disabled while a scan or reconstruction is running (no duplicate sessions).
-- [ ] K3. Settings › Low-storage profile *Cautious* on a phone with less free space than its 2.5 GB minimum: **Start Scan** is disabled with an explanation.
+- [ ] K3. Settings › Low-storage profile *Cautious* on a phone with less free space than its 2 GB minimum: **Start Scan** is disabled with an explanation.
 - [ ] K4. After a long reconstruction, Settings › Thermal state; if it reached *Serious*, the warning appeared during reconstruction.
 
 ## L. Design (compare with the kit's approved references)

@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Reconstruction (reference 03). Every number shown comes from PhotogrammetrySession's output
-/// stream or from the project itself. The cube is a neutral illustration, not the model.
+/// Reconstruction on the device. Every number shown comes from PhotogrammetrySession's output
+/// stream or from the project itself; nothing is estimated by the app.
 struct ReconstructionView: View {
     @Environment(AppModel.self) private var app
     let flow: ScanFlowController
@@ -12,22 +12,62 @@ struct ReconstructionView: View {
     private var canCancel: Bool { flow.phase == .reconstructing }
 
     var body: some View {
-        IRLChassis {
-            ScrollView {
-                VStack(spacing: 12) {
-                    IRLHeader(tagLines: ["3D SCAN", "RECONSTRUCT", "EXPORT"])
-                    IRLStepPills(steps: ["SCAN", "RECONSTRUCT", "LIBRARY"], active: 1)
-                    mainScreen
-                    lights
-                    notices
-                    deck
-                    sessionScreen
-                    IRLCaption(text: "Keep IRL Export open. Reconstruction runs entirely on this iPhone and may pause or stop if the app goes to the background. Plugging in power is recommended.")
-                        .padding(.bottom, 8)
+        IRLDevice(kind: .standard) { map in
+            LCDScreen(map: map, glass: map.mainGlass(.standard)) {
+                HStack {
+                    Text(headline).font(map.font(26, bold: true))
+                    Spacer()
+                    Text(workflowStep).font(map.font(24))
+                        .accessibilityLabel("Step \(workflowStep.prefix(1)) of 3")
                 }
-                .padding(.vertical, 8)
+                LCDRule(map: map).padding(.top, map.len(8))
+                Spacer(minLength: 0)
+                Text(measuredProgress.map { "\(Int(($0 * 100).rounded()))%" } ?? "…")
+                    .font(map.font(90, bold: true))
+                    .frame(maxWidth: .infinity)
+                    .accessibilityHidden(true)
+                Spacer(minLength: 0)
+                LCDSegments(map: map, fraction: measuredProgress, count: 24, height: 26)
+                Text("▶ " + stageText.uppercased() + "…")
+                    .font(map.font(21))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .padding(.top, map.len(14))
+                HStack {
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        Text("ELAPSED " + elapsed(at: context.date).uppercased())
+                    }
+                    Spacer()
+                    Text(reconstruction.estimatedRemainingTime.map { "ABOUT " + Format.duration($0).uppercased() + " LEFT" } ?? "TIME LEFT UNKNOWN")
+                }
+                .font(map.font(19))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .padding(.top, map.len(8))
             }
-            .scrollIndicators(.hidden)
+            LCDScreen(map: map, glass: map.lowerGlass, inset: 22) {
+                LCDTitleLine(map: map, title: "Session", trailing: flow.project.name, size: 24)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: map.len(10)) {
+                        sessionRow(map, "✓ CAPTURE", "\(flow.project.capturedImageCount) PHOTOS")
+                        sessionRow(map, flow.phase == .validating ? "✓ PROCESS" : "▶ PROCESS",
+                                   measuredProgress.map { "\(Int(($0 * 100).rounded()))%" } ?? "WORKING")
+                        sessionRow(map, flow.phase == .validating ? "▶ CHECK" : "○ CHECK", "USDZ")
+                        sessionRow(map, "  THERMAL", app.conditions.thermalDescription.uppercased())
+                        ForEach(noticeLines, id: \.self) { line in
+                            Text("! " + line.uppercased()).font(map.font(18, bold: true)).fixedSize(horizontal: false, vertical: true)
+                        }
+                        Text("KEEP IRL EXPORT OPEN. THE BUILD RUNS ON THIS IPHONE AND MAY STOP IN THE BACKGROUND. PLUGGING IN IS RECOMMENDED.")
+                            .font(map.font(17)).fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.top, map.len(10))
+                }
+                .scrollIndicators(.hidden)
+            }
+            IRLRoundKey(map: map, kind: .standard, side: .left, symbol: "stop.fill", accessibility: "Stop and keep capture",
+                        enabled: canCancel) { confirmStop = true }
+            IRLPillKey(map: map, kind: .standard, title: "CANCEL", enabled: canCancel) { confirmCancel = true }
+            IRLRoundKey(map: map, kind: .standard, side: .right, symbol: nil, accessibility: "Unused", enabled: false) {}
         }
         .confirmationDialog("Stop reconstruction?", isPresented: $confirmCancel, titleVisibility: .visible) {
             Button("Stop and Keep Capture") { flow.cancel(discardCapture: false) }
@@ -42,6 +82,28 @@ struct ReconstructionView: View {
         } message: {
             Text("The photos stay in the Library so you can reconstruct later without rescanning.")
         }
+    }
+
+    private func sessionRow(_ map: IRLMap, _ label: String, _ value: String) -> some View {
+        HStack {
+            Text(label)
+            Spacer()
+            Text(value).lineLimit(1).minimumScaleFactor(0.7)
+        }
+        .font(map.font(21))
+    }
+
+    private var noticeLines: [String] {
+        var lines: [String] = []
+        if let advice = app.conditions.thermalAdvice { lines.append(advice) }
+        if let notice = flow.notice { lines.append(notice) }
+        if reconstruction.downsampled { lines.append("Images were downsampled automatically because of memory limits.") }
+        if reconstruction.stitchingIncomplete {
+            lines.append("Not all images could be stitched together. The model may have gaps.")
+        }
+        let unusable = reconstruction.skippedSampleCount + reconstruction.invalidSampleCount
+        if unusable > 0 { lines.append("\(unusable) images could not be used.") }
+        return lines
     }
 
     // MARK: Main LCD
@@ -72,127 +134,9 @@ struct ReconstructionView: View {
         }
     }
 
-    private var mainScreen: some View {
-        IRLLCD(padding: 16) {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Text(headline)
-                        .font(IRLTheme.mono(.title3, weight: .semibold))
-                    Spacer()
-                    Text(workflowStep)
-                        .font(IRLTheme.mono(.title3, weight: .semibold))
-                        .accessibilityLabel("Step \(workflowStep.prefix(1)) of 3")
-                }
-                ZStack {
-                    IRLWireCubeIllustration()
-                        .padding(.horizontal, 40)
-                        .padding(.vertical, 14)
-                    IRLCornerBrackets(length: 22)
-                        .padding(.horizontal, 36)
-                }
-                .frame(height: 190)
-                IRLSegmentProgress(progress: measuredProgress, segments: 20)
-                HStack(spacing: 8) {
-                    Image(systemName: "play.fill").font(.system(size: 11)).accessibilityHidden(true)
-                    Text(stageText.uppercased() + "…")
-                        .font(IRLTheme.mono(.callout, weight: .semibold))
-                        .lineLimit(2)
-                }
-                IRLLCDDivider()
-                VStack(spacing: 0) {
-                    TimelineView(.periodic(from: .now, by: 1)) { context in
-                        IRLLCDRow(label: "Elapsed", value: elapsed(at: context.date))
-                    }
-                    IRLLCDRow(label: "Remaining (estimate)", value: reconstruction.estimatedRemainingTime.map(Format.duration) ?? "Unavailable")
-                    IRLLCDRow(label: "Thermal", value: app.conditions.thermalDescription, warning: app.conditions.isThermallyConstrained)
-                }
-            }
-        }
-    }
-
     private func elapsed(at date: Date) -> String {
         guard let start = reconstruction.startedAt else { return "Unavailable" }
         return Format.duration(date.timeIntervalSince(start))
     }
 
-    // MARK: Workflow lights
-
-    private var lights: some View {
-        HStack(spacing: 22) {
-            IRLIndicator(state: .ready, label: "CAPTURE")
-            IRLIndicator(state: flow.phase == .cancelling ? .warning : .ready, label: "PROCESS")
-            IRLIndicator(state: flow.phase == .validating ? .warning : .off, label: "EXPORT")
-        }
-        .padding(.vertical, 6)
-        .padding(.horizontal, 14)
-        .background(Capsule().fill(IRLTheme.navy.opacity(0.45)))
-        .frame(maxWidth: .infinity, alignment: .trailing)
-    }
-
-    @ViewBuilder
-    private var notices: some View {
-        if let advice = app.conditions.thermalAdvice {
-            IRLNotice(text: advice, state: .error)
-        }
-        if let notice = flow.notice {
-            IRLNotice(text: notice, state: .warning) { flow.clearNotice() }
-        }
-        if reconstruction.downsampled {
-            IRLNotice(text: "Images were downsampled automatically because of memory limits.")
-        }
-        if reconstruction.stitchingIncomplete {
-            IRLNotice(text: "Not all images could be stitched together. The model may have gaps; consider rescanning with more overlap.")
-        }
-        if reconstruction.skippedSampleCount + reconstruction.invalidSampleCount > 0 {
-            IRLNotice(text: "\(reconstruction.skippedSampleCount + reconstruction.invalidSampleCount) images could not be used.")
-        }
-    }
-
-    // MARK: Control deck
-
-    private var deck: some View {
-        IRLPlate(padding: 12) {
-            HStack(spacing: 14) {
-                Button {
-                    confirmStop = true
-                } label: {
-                    Image(systemName: "stop.fill")
-                }
-                .buttonStyle(IRLRoundButtonStyle(diameter: 60))
-                .disabled(!canCancel)
-                .accessibilityLabel("Stop and keep capture")
-
-                Button("Cancel") { confirmCancel = true }
-                    .buttonStyle(IRLHardwareButtonStyle())
-                    .disabled(!canCancel)
-
-                IRLVent()
-            }
-        }
-        .overlay(alignment: .topTrailing) { IRLScrew().offset(x: -6, y: 6) }
-    }
-
-    // MARK: Session LCD
-
-    private var sessionScreen: some View {
-        HStack {
-            IRLLCD(padding: 12) {
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "square.stack.3d.up").accessibilityHidden(true)
-                        Text(flow.project.name.uppercased())
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                    .font(IRLTheme.mono(.callout, weight: .semibold))
-                    Text("\(flow.project.capturedImageCount) PHOTOS")
-                    Text("DETAIL: \(flow.project.preset.displayName.uppercased())")
-                    Text("REDUCED · ON-DEVICE")
-                }
-                .font(IRLTheme.mono(.caption, weight: .medium))
-            }
-            .frame(maxWidth: 270)
-            Spacer(minLength: 0)
-        }
-    }
 }

@@ -120,24 +120,35 @@ struct ModelPreviewView: View {
 struct ModelThumbnailView: View {
     let url: URL?
     var lcdTreatment = false
+    /// Light-on-dark printing, for a highlighted LCD row.
+    var inverted = false
     @Environment(\.displayScale) private var displayScale
     @State private var image: UIImage?
 
     var body: some View {
         ZStack {
-            if lcdTreatment {
-                IRLTheme.ink.opacity(0.08)
-            } else {
+            if !lcdTreatment {
                 IRLTheme.navy
             }
             if let image {
-                if lcdTreatment {
+                if lcdTreatment && inverted {
+                    // Dark parts of the thumbnail light up on the highlighted row.
                     Image(uiImage: image)
                         .resizable()
                         .scaledToFit()
                         .grayscale(1)
-                        .contrast(1.25)
-                        .colorMultiply(IRLTheme.lcd)
+                        .contrast(1.4)
+                        .colorInvert()
+                        .colorMultiply(LCD.glass)
+                        .blendMode(.screen)
+                } else if lcdTreatment {
+                    // Printed in LCD ink: white drops out, dark parts darken the glass.
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFit()
+                        .grayscale(1)
+                        .contrast(1.4)
+                        .blendMode(.multiply)
                 } else {
                     Image(uiImage: image)
                         .resizable()
@@ -145,7 +156,7 @@ struct ModelThumbnailView: View {
                 }
             } else {
                 Image(systemName: url == nil ? "cube.transparent" : "cube")
-                    .foregroundStyle(lcdTreatment ? IRLTheme.ink : IRLTheme.pale)
+                    .foregroundStyle(lcdTreatment ? (inverted ? LCD.glass : LCD.ink) : IRLTheme.pale)
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))

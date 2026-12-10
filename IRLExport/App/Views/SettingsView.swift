@@ -9,28 +9,35 @@ struct SettingsView: View {
     @State private var confirmDiscardCaptures = false
     @State private var confirmClearExports = false
     @State private var resultMessage: String?
+    @State private var selection: String? = "profile"
+    @State private var helpText: String?
+    private let kind = IRLChassisKind.tall
 
     var body: some View {
-        IRLChassis {
-            ScrollView {
-                VStack(spacing: 12) {
-                    IRLHeader(
-                        tagLines: ["SETTINGS", "v\(DeviceCapabilities.appVersion)"],
-                        leading: IRLHeaderAction(systemImage: "chevron.left", label: "Back") { dismiss() }
-                    )
-                    storageScreen
-                    captureScreen
-                    diagnosticsScreen
-                    privacyScreen
-                    aboutScreen
-                    IRLBottomNav(current: .settings, newScanEnabled: DeviceCapabilities.objectCaptureSupported) { key in
-                        IRLNavigation.handle(key, navigator: navigator)
-                    }
-                    .padding(.bottom, 8)
-                }
-                .padding(.vertical, 8)
+        IRLDevice(kind: kind) { map in
+            LCDScreen(map: map, glass: map.mainGlass(kind)) {
+                LCDTitleLine(map: map, title: "Settings", trailing: "v" + DeviceCapabilities.appVersion)
+                LCDMenuList(map: map, items: items, selection: $selection, textSize: 21)
             }
-            .scrollIndicators(.hidden)
+            IRLRoundKey(map: map, kind: kind, side: .left, symbol: "chevron.left", accessibility: "Back") { dismiss() }
+            IRLPillKey(map: map, kind: kind, title: "SELECT", enabled: selectedItem?.isSelectable ?? false) {
+                LCDMenuList.activate(items, selection)
+            }
+            IRLRoundKey(map: map, kind: kind, side: .right, symbol: "questionmark", accessibility: "Explain selected setting",
+                        enabled: selectedItem?.help != nil) { helpText = selectedItem?.help }
+            IRLDPadKeys(
+                map: map,
+                onUp: { selection = LCDMenuList.move(items, from: selection, by: -1) },
+                onDown: { selection = LCDMenuList.move(items, from: selection, by: 1) },
+                onLeft: { LCDMenuList.adjust(items, selection, by: -1) },
+                onRight: { LCDMenuList.adjust(items, selection, by: 1) },
+                onCenter: { LCDMenuList.activate(items, selection) }
+            )
+        }
+        .alert(selectedItem?.title ?? "Help", isPresented: Binding(get: { helpText != nil }, set: { if !$0 { helpText = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(helpText ?? "")
         }
         .task { await app.reloadProjects() }
         .confirmationDialog("Discard all unfinished captures?", isPresented: $confirmDiscardCaptures, titleVisibility: .visible) {
@@ -66,191 +73,70 @@ struct SettingsView: View {
         }
     }
 
-    // MARK: Storage
+    private var selectedItem: LCDMenuItem? { items.first { $0.id == selection } }
 
-    private var storageScreen: some View {
-        IRLLCD(padding: 14) {
-            VStack(alignment: .leading, spacing: 0) {
-                IRLLCDTitle(text: "Storage", systemImage: "internaldrive")
-                    .padding(.bottom, 6)
-                IRLLCDRow(label: "Free on iPhone", value: Format.bytes(app.storage.availableBytes))
-                IRLLCDRow(label: "Library models", value: Format.bytes(app.usage.map { $0.libraryBytes - $0.retainedImageBytes }))
-                IRLLCDRow(label: "Kept source images", value: Format.bytes(app.usage?.retainedImageBytes))
-                IRLLCDRow(label: "Unfinished captures", value: Format.bytes(app.usage?.workspaceBytes))
-                IRLLCDRow(label: "Exports folder", value: Format.bytes(app.exportsBytes))
-                IRLLCDDivider().padding(.vertical, 8)
+    private func onOff(_ value: Bool) -> String { value ? "ON" : "OFF" }
 
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("LOW-STORAGE PROFILE")
-                        .font(IRLTheme.mono(.caption, weight: .semibold))
-                    Picker("Low-storage profile", selection: Binding(
-                        get: { app.preferences.storageProfile },
-                        set: { value in app.updatePreferences { $0.storageProfile = value } }
-                    )) {
-                        ForEach(StorageProfile.allCases) { profile in
-                            Text(profile.displayName).tag(profile)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    let thresholds = app.preferences.storageProfile.thresholds
-                    Text("Scanning needs \(Format.bytes(thresholds.captureMinimum)) free, reconstruction \(Format.bytes(thresholds.reconstructionMinimum)). Below \(Format.bytes(thresholds.critical)) during a scan, the capture is finished early to protect the images already taken.")
-                        .font(.caption)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                IRLLCDDivider().padding(.vertical, 8)
-
-                ToggleRow(
-                    title: "Keep original capture images",
-                    detail: "Off by default. When on, images are moved (not copied) into the project after a successful reconstruction so it can be rebuilt later. Uses roughly 300 MB–1 GB per scan.",
-                    isOn: Binding(
-                        get: { app.preferences.retainSourceImages },
-                        set: { value in app.updatePreferences { $0.retainSourceImages = value } }
-                    )
-                )
-                IRLLCDDivider().padding(.vertical, 8)
-
-                HStack(spacing: 8) {
-                    Button(role: .destructive) {
-                        confirmDiscardCaptures = true
-                    } label: {
-                        Label("Discard Captures", systemImage: "trash")
-                    }
-                    .buttonStyle(IRLHardwareButtonStyle(compact: true))
-                    .disabled(app.hasBusyFlow)
-                    Button(role: .destructive) {
-                        confirmClearExports = true
-                    } label: {
-                        Label("Empty Exports", systemImage: "folder.badge.minus")
-                    }
-                    .buttonStyle(IRLHardwareButtonStyle(compact: true))
-                }
-            }
-        }
+    private func cycle<T: CaseIterable & Equatable>(_ value: T, by offset: Int) -> T where T.AllCases == [T] {
+        let all = T.allCases
+        let index = all.firstIndex(of: value) ?? 0
+        return all[(index + offset + all.count) % all.count]
     }
 
-    // MARK: Capture
-
-    private var captureScreen: some View {
-        IRLLCD(padding: 14) {
-            VStack(alignment: .leading, spacing: 0) {
-                IRLLCDTitle(text: "Capture", systemImage: "viewfinder")
-                    .padding(.bottom, 8)
-                Text("DEFAULT PRESET")
-                    .font(IRLTheme.mono(.caption, weight: .semibold))
-                    .padding(.bottom, 8)
-                HStack(spacing: 8) {
-                    ForEach(ScanPreset.allCases) { preset in
-                        Button(preset.displayName) {
-                            app.updatePreferences { $0.defaultPreset = preset }
-                        }
-                        .buttonStyle(IRLHardwareButtonStyle(selected: app.preferences.defaultPreset == preset, compact: true))
-                        .accessibilityAddTraits(app.preferences.defaultPreset == preset ? .isSelected : [])
-                    }
-                }
-                IRLLCDDivider().padding(.vertical, 8)
-                ToggleRow(
-                    title: "Capture haptics",
-                    detail: "Vibrate when the scanner takes a photo.",
-                    isOn: Binding(
-                        get: { app.preferences.playCaptureHaptics },
-                        set: { value in app.updatePreferences { $0.playCaptureHaptics = value } }
-                    )
-                )
-                IRLLCDDivider().padding(.vertical, 8)
-                ToggleRow(
-                    title: "Keep screen awake",
-                    detail: "Prevent auto-lock during scanning and reconstruction. Normal auto-lock returns when the work ends.",
-                    isOn: Binding(
-                        get: { app.preferences.keepScreenAwake },
-                        set: { value in app.updatePreferences { $0.keepScreenAwake = value } }
-                    )
-                )
-            }
+    private var items: [LCDMenuItem] {
+        let prefs = app.preferences
+        let thresholds = prefs.storageProfile.thresholds
+        var list: [LCDMenuItem] = [
+            .header("Storage"),
+            .info("Free on iPhone", Format.bytes(app.storage.availableBytes)),
+            .info("Library models", Format.bytes(app.usage.map { $0.libraryBytes - $0.retainedImageBytes })),
+            .info("Kept source photos", Format.bytes(app.usage?.retainedImageBytes)),
+            .info("Unfinished captures", Format.bytes(app.usage?.workspaceBytes)),
+            .info("Exports folder", Format.bytes(app.exportsBytes)),
+            LCDMenuItem(id: "profile", title: "Low-storage profile", value: prefs.storageProfile.displayName,
+                        help: "Scanning needs \(Format.bytes(thresholds.captureMinimum)) free, reconstruction \(Format.bytes(thresholds.reconstructionMinimum)). Below \(Format.bytes(StorageBudget.recommendedForCapture)) the app warns that space is low. Below \(Format.bytes(thresholds.critical)) during a scan, the capture is finished early to protect the photos already taken.",
+                        adjust: { offset in app.updatePreferences { $0.storageProfile = cycle($0.storageProfile, by: offset) } }),
+            LCDMenuItem(id: "retain", title: "Keep capture photos", value: onOff(prefs.retainSourceImages),
+                        help: "Off by default. When on, photos are moved into the project after a successful reconstruction so it can be rebuilt later. Uses roughly 300 MB to 1 GB per scan.",
+                        adjust: { _ in app.updatePreferences { $0.retainSourceImages.toggle() } }),
+            LCDMenuItem(id: "discard", title: "Discard unfinished captures", help: "Deletes captures waiting for reconstruction. Finished models are never affected.",
+                        enabled: !app.hasBusyFlow, action: { confirmDiscardCaptures = true }),
+            LCDMenuItem(id: "exports", title: "Empty Exports folder", help: "Deletes only the copies in the Exports folder. Library models stay.",
+                        action: { confirmClearExports = true }),
+            .header("Capture"),
+            LCDMenuItem(id: "preset", title: "Default preset", value: prefs.defaultPreset.displayName,
+                        help: "The preset a new scan starts with. You can still change it on the setup screen.",
+                        adjust: { offset in app.updatePreferences { $0.defaultPreset = cycle($0.defaultPreset, by: offset) } }),
+            LCDMenuItem(id: "haptics", title: "Capture haptics", value: onOff(prefs.playCaptureHaptics),
+                        help: "Vibrate when the scanner takes a photo.",
+                        adjust: { _ in app.updatePreferences { $0.playCaptureHaptics.toggle() } }),
+            LCDMenuItem(id: "awake", title: "Keep screen awake", value: onOff(prefs.keepScreenAwake),
+                        help: "Prevents auto-lock during scanning and reconstruction. Normal auto-lock returns when the work ends.",
+                        adjust: { _ in app.updatePreferences { $0.keepScreenAwake.toggle() } }),
+            .header("Device"),
+            .info("Model", DeviceCapabilities.hardwareModelIdentifier),
+            .info("System", UIDevice.current.systemName + " " + UIDevice.current.systemVersion),
+            .info("Object Capture", DeviceCapabilities.objectCaptureSupported ? "Supported" : "Not supported"),
+            .info("Photogrammetry", DeviceCapabilities.photogrammetrySupported ? "Supported" : "Not supported"),
+            .info("LiDAR", DeviceCapabilities.hasLiDAR ? "Supported" : "Not supported"),
+            .info("Max photos", Format.count(DeviceCapabilities.maximumReconstructionImages)),
+            .info("Camera", DeviceCapabilities.cameraAuthorizationDescription),
+            .info("Thermal state", app.conditions.thermalDescription),
+            .info("Memory warnings", "\(app.conditions.memoryWarningCount)"),
+        ]
+        if DeviceCapabilities.cameraAuthorization == .denied {
+            list.append(LCDMenuItem(id: "camera", title: "Open camera permission", action: {
+                if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+            }))
         }
-    }
-
-    // MARK: Diagnostics
-
-    private var diagnosticsScreen: some View {
-        IRLLCD(padding: 14) {
-            VStack(alignment: .leading, spacing: 0) {
-                IRLLCDTitle(text: "Hardware diagnostics", systemImage: "cpu")
-                    .padding(.bottom, 6)
-                IRLLCDRow(label: "Model identifier", value: DeviceCapabilities.hardwareModelIdentifier)
-                IRLLCDRow(label: "System", value: UIDevice.current.systemName + " " + UIDevice.current.systemVersion)
-                diagnostic("Object Capture", DeviceCapabilities.objectCaptureSupported)
-                diagnostic("Photogrammetry", DeviceCapabilities.photogrammetrySupported)
-                diagnostic("LiDAR depth", DeviceCapabilities.hasLiDAR)
-                IRLLCDRow(label: "Max images", value: Format.count(DeviceCapabilities.maximumReconstructionImages))
-                IRLLCDRow(label: "Camera permission", value: DeviceCapabilities.cameraAuthorizationDescription)
-                IRLLCDRow(label: "Thermal state", value: app.conditions.thermalDescription, warning: app.conditions.isThermallyConstrained)
-                IRLLCDRow(label: "Memory warnings", value: "\(app.conditions.memoryWarningCount)")
-                if DeviceCapabilities.cameraAuthorization == .denied {
-                    Button {
-                        if let url = URL(string: UIApplication.openSettingsURLString) {
-                            UIApplication.shared.open(url)
-                        }
-                    } label: {
-                        Label("Open Camera Permission", systemImage: "camera")
-                    }
-                    .buttonStyle(IRLHardwareButtonStyle(selected: true, compact: true))
-                    .padding(.top, 8)
-                }
-            }
-        }
-    }
-
-    private func diagnostic(_ label: String, _ supported: Bool) -> some View {
-        HStack {
-            IRLLCDRow(label: label, value: supported ? "Supported" : "Not supported", warning: !supported)
-        }
-    }
-
-    // MARK: Privacy and about
-
-    private var privacyScreen: some View {
-        IRLLCD(padding: 14) {
-            VStack(alignment: .leading, spacing: 8) {
-                IRLLCDTitle(text: "Privacy", systemImage: "lock")
-                Text("""
-                IRL Export works entirely offline. The camera is used only while you scan. Photos, depth data, reconstruction and models never leave this iPhone unless you export them yourself through the Share Sheet or the Exports folder.
-
-                IRL Export has no accounts, analytics, advertising or network code, and does not use iCloud. Its library is excluded from device backups, and deleting the app deletes its library, so export models you want to keep elsewhere.
-                """)
-                .font(.footnote)
-                .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    private var aboutScreen: some View {
-        IRLLCD(padding: 14) {
-            VStack(alignment: .leading, spacing: 0) {
-                IRLLCDTitle(text: "About", systemImage: "info.circle")
-                    .padding(.bottom, 6)
-                IRLLCDRow(label: "Version", value: DeviceCapabilities.appVersion)
-                IRLLCDRow(label: "Reconstruction", value: "PhotogrammetrySession")
-                IRLLCDRow(label: "Capture", value: "ObjectCaptureSession")
-            }
-        }
-    }
-}
-
-private struct ToggleRow: View {
-    let title: String
-    let detail: String
-    @Binding var isOn: Bool
-
-    var body: some View {
-        Toggle(isOn: $isOn) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title.uppercased())
-                    .font(IRLTheme.mono(.caption, weight: .semibold))
-                Text(detail)
-                    .font(.caption)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .tint(IRLTheme.pcb)
+        list += [
+            .header("Privacy"),
+            .note("privacy", "IRL EXPORT WORKS OFFLINE. PHOTOS, DEPTH DATA AND MODELS NEVER LEAVE THIS IPHONE UNLESS YOU EXPORT THEM. NO ACCOUNTS, ANALYTICS, ADS OR ICLOUD. THE LIBRARY IS NOT BACKED UP AND IS DELETED WITH THE APP, SO EXPORT MODELS YOU WANT TO KEEP."),
+            .header("About"),
+            .info("Version", DeviceCapabilities.appVersion),
+            .info("Reconstruction", "PhotogrammetrySession"),
+            .info("Capture", "ObjectCaptureSession"),
+        ]
+        return list
     }
 }
